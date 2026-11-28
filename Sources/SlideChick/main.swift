@@ -48,6 +48,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         termSource?.resume()
 
+        // The development aids (debug pictures, running actions from the shell) are only
+        // there when asked for: open SlideChick.app --args --debug
+        if CommandLine.arguments.contains("--debug") { installDebugHooks() }
+        installMainMenu()
+
+        // Nothing can start until Accessibility is granted. The setup window shows what
+        // is missing and takes you to it; it also notices the moment that changes.
+        permissionsModel.onChange = { [weak self] in self?.permissionsChanged() }
+        if permissionsModel.allGranted {
+            begin()
+        } else {
+            status = "Waiting for permissions"
+            Log.write("waiting for permissions")
+            if Permission.accessibility.isGranted { begin() }
+            permissions.show()
+        }
+    }
+
+    private func installDebugHooks() {
         for (sig, withOverlay) in [(SIGUSR1, false), (SIGUSR2, true)] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
@@ -90,18 +109,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let action = raw.flatMap({ Hotkeys.Action(rawValue: $0) }) { self?.controller?.key(action) }
             }
         }
+        Log.write("debug hooks installed")
+    }
 
-        // Nothing can start until Accessibility is granted. The setup window shows what
-        // is missing and takes you to it; it also notices the moment that changes.
-        permissionsModel.onChange = { [weak self] in self?.permissionsChanged() }
-        if permissionsModel.allGranted {
-            begin()
-        } else {
-            status = "Waiting for permissions"
-            Log.write("waiting for permissions")
-            if Permission.accessibility.isGranted { begin() }
-            permissions.show()
-        }
+    /// An app that lives in the menu bar shows no main menu, but its shortcuts still
+    /// work while one of its windows is in front: without this, Command-W would not
+    /// close the Settings window.
+    private func installMainMenu() {
+        let main = NSMenu()
+        let appItem = main.addItem(withTitle: "SlideChick", action: nil, keyEquivalent: "")
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit SlideChick", action: #selector(quit), keyEquivalent: "q").target = self
+        appItem.submenu = appMenu
+        let windowItem = main.addItem(withTitle: "Window", action: nil, keyEquivalent: "")
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = windowMenu
+        NSApp.mainMenu = main
+    }
+
+    /// However the app comes to quit, every window goes back where it was.
+    func applicationWillTerminate(_ notification: Notification) {
+        controller?.restoreAll()
     }
 
     private func permissionsChanged() {
@@ -262,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             headerTitle.stringValue = "SlideChick"
             let count = controller?.windowCount ?? 0
-            headerDetail.stringValue = !status.isEmpty ? status : count == 1 ? "1 window on the ribbon" : "\(count) windows on the ribbon"
+            headerDetail.stringValue = !status.isEmpty ? status : count == 1 ? "1 window ready to slide" : "\(count) windows ready to slide"
             headerDetail.textColor = .secondaryLabelColor
             fixItem.isHidden = true
         }
@@ -363,7 +395,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func quit() {
-        controller?.restoreAll()
         NSApp.terminate(nil)
     }
 }

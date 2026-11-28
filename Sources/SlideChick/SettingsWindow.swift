@@ -123,7 +123,7 @@ struct SettingsView: View {
         }
         .onChange(of: gain) { _, value in actions.setGain(value) }
         Toggle(isOn: $focusFollowsSwipe) {
-            SettingLabel("Focus the window a swipe lands on", "When the ribbon comes to rest, that window is ready to type in.")
+            SettingLabel("Focus the window a swipe lands on", "When a swipe comes to rest, that window is ready to type in.")
         }
         rule
         Toggle(isOn: $overviewTitles) {
@@ -242,7 +242,7 @@ struct SettingsView: View {
         }
         rule
         HStack {
-            SettingLabel("Re-arrange windows", "Put every window back on the ribbon if something has drifted.")
+            SettingLabel("Re-arrange windows", "Put every window back in the row if something has drifted.")
             Spacer(minLength: 16)
             Button("Re-arrange Now") { actions.rearrange() }.buttonStyle(ChickButtonStyle(primary: false))
         }

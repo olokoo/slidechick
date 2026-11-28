@@ -1,10 +1,28 @@
 // Draws the SlideChick app icon (the chick's head in profile on a yolk tile) and
 // writes AppIcon.icns into the folder given as the first argument.
+//
+// The tile follows the macOS icon grid: an 824-point rounded square in a 1024 canvas,
+// with a soft shadow beneath it, light coming from above, and a little depth on the chick.
 import AppKit
 
-func color(_ hex: UInt32) -> CGColor {
-    CGColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+}
+
+/// The rounded square macOS icons use: its corners ease into the sides instead of meeting them abruptly.
+func tilePath(center: CGFloat, half: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    let n: CGFloat = 5
+    for step in 0..<720 {
+        let t = CGFloat(step) / 720 * 2 * .pi
+        let c = cos(t), s = sin(t)
+        let point = CGPoint(x: center + half * (c < 0 ? -1 : 1) * pow(abs(c), 2 / n),
+                            y: center + half * (s < 0 ? -1 : 1) * pow(abs(s), 2 / n))
+        if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+    }
+    path.closeSubpath()
+    return path
 }
 
 func render(_ pixels: Int) -> Data {
@@ -12,50 +30,100 @@ func render(_ pixels: Int) -> Data {
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                bytesPerRow: 0, bitsPerPixel: 0)!
     let context = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
-    // Work in a 1024 canvas with the origin top-left; the tile is the standard 824 square.
+    // Work in a 1024 canvas with the origin top-left.
     let k = CGFloat(pixels) / 1024
     context.translateBy(x: 0, y: CGFloat(pixels))
     context.scaleBy(x: k, y: -k)
-    let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
-    context.addPath(CGPath(roundedRect: tile, cornerWidth: 186, cornerHeight: 186, transform: nil))
-    context.setFillColor(color(0xFFD23F))
-    context.fillPath()
-    // The drawing is laid out on a 220 grid inside the tile.
-    context.translateBy(x: tile.minX, y: tile.minY)
-    context.scaleBy(x: tile.width / 220, y: tile.height / 220)
-    // At small sizes the features are drawn larger so they survive.
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    // At small sizes the features are drawn larger and the fine shading is left out.
     let small = pixels <= 32, tiny = pixels <= 16
 
-    context.setFillColor(color(0xFFF3B8))
-    if !small {  // the tuft
-        context.move(to: CGPoint(x: 84, y: 52))
-        context.addQuadCurve(to: CGPoint(x: 93, y: 27), control: CGPoint(x: 79, y: 32))
-        context.addQuadCurve(to: CGPoint(x: 99, y: 47), control: CGPoint(x: 91, y: 41))
-        context.addQuadCurve(to: CGPoint(x: 118, y: 37), control: CGPoint(x: 108, y: 33))
-        context.addQuadCurve(to: CGPoint(x: 108, y: 56), control: CGPoint(x: 108, y: 45))
-        context.closePath()
-        context.fillPath()
+    /// Fills a shape top to bottom with a gradient, optionally casting a shadow first.
+    /// (Shadows are measured in pixels, whatever the scale, hence the `k`.)
+    func fill(_ path: CGPath, _ top: UInt32, _ bottom: UInt32, from y0: CGFloat, to y1: CGFloat,
+              shadow: (blur: CGFloat, drop: CGFloat, color: CGColor)? = nil) {
+        if let shadow, !small {
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: -shadow.drop * k), blur: shadow.blur * k, color: shadow.color)
+            context.addPath(path)
+            context.setFillColor(color(bottom))
+            context.fillPath()
+            context.restoreGState()
+        }
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        let gradient = CGGradient(colorsSpace: space, colors: [color(top), color(bottom)] as CFArray, locations: [0, 1])!
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: y0), end: CGPoint(x: 0, y: y1),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        context.restoreGState()
     }
-    context.fillEllipse(in: CGRect(x: 98 - 74, y: 122 - 74, width: 148, height: 148))
 
-    if !small {  // the cheek
-        context.setFillColor(color(0xFF9E80))
-        context.fillEllipse(in: CGRect(x: 108 - 13, y: 140 - 13, width: 26, height: 26))
+    // The tile.
+    let tile = tilePath(center: 512, half: 412)
+    fill(tile, 0xFFE169, 0xFFC42E, from: 100, to: 924, shadow: (22, 10, color(0x000000, 0.3)))
+    if !small {
+        // Light catching the top edge, and a little weight along the bottom.
+        context.saveGState()
+        context.addPath(tile)
+        context.clip()
+        for (edge, shift, alpha) in [(0xFFFFFF as UInt32, 5.0, 0.55), (0xB36B00, -5.0, 0.28)] {
+            context.saveGState()
+            var move = CGAffineTransform(translationX: 0, y: shift)
+            // Everything inside the tile except a copy of it nudged down (or up) is the rim.
+            let rim = CGMutablePath()
+            rim.addRect(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+            rim.addPath(tile.copy(using: &move)!)
+            context.addPath(rim)
+            context.clip(using: .evenOdd)
+            context.setShadow(offset: .zero, blur: 6 * k, color: color(edge, alpha))
+            context.addPath(tile)
+            context.setFillColor(color(edge, alpha))
+            context.fillPath()
+            context.restoreGState()
+        }
+        context.restoreGState()
+    }
+
+    // The chick is laid out on a 220 grid inside the tile.
+    let unit: CGFloat = 824.0 / 220
+    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: 100 + x * unit, y: 100 + y * unit) }
+    func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGPath {
+        CGPath(ellipseIn: CGRect(x: 100 + (x - r) * unit, y: 100 + (y - r) * unit, width: 2 * r * unit, height: 2 * r * unit), transform: nil)
+    }
+    let soft = (blur: CGFloat(26), drop: CGFloat(12), color: color(0x8A4B00, 0.32))
+
+    let head = CGMutablePath()
+    if !small {  // the tuft
+        head.move(to: at(84, 54))
+        head.addQuadCurve(to: at(93, 27), control: at(79, 32))
+        head.addQuadCurve(to: at(99, 47), control: at(91, 41))
+        head.addQuadCurve(to: at(118, 37), control: at(108, 33))
+        head.addQuadCurve(to: at(108, 58), control: at(108, 45))
+        head.closeSubpath()
+    }
+    head.addPath(circle(98, 122, 74))
+    fill(head.copy()!, 0xFFFBE3, 0xFFE99A, from: at(0, 40).y, to: at(0, 196).y, shadow: soft)
+
+    if !small {  // the cheek, fading at its edge
+        let centre = at(108, 140)
+        let blush = CGGradient(colorsSpace: space, colors: [color(0xFF8F73, 0.95), color(0xFF9E80, 0.0)] as CFArray, locations: [0.45, 1])!
+        context.drawRadialGradient(blush, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: 17 * unit, options: [])
     }
     let eye: CGFloat = tiny ? 15 : small ? 12 : 10
-    context.setFillColor(color(0x1E1B3A))
-    context.fillEllipse(in: CGRect(x: 126 - eye, y: 102 - eye, width: eye * 2, height: eye * 2))
+    fill(circle(126, 102, eye), 0x2C2852, 0x15132B, from: at(0, 102 - eye).y, to: at(0, 102 + eye).y)
     if !small {
+        context.addPath(circle(129.5, 98.5, 3.2))
         context.setFillColor(color(0xFFFFFF))
-        context.fillEllipse(in: CGRect(x: 129.5 - 3.2, y: 98.5 - 3.2, width: 6.4, height: 6.4))
+        context.fillPath()
     }
     let grow: CGFloat = tiny ? 8 : small ? 4 : 0
-    context.setFillColor(color(0xFF7A1A))
-    context.move(to: CGPoint(x: 166 - grow, y: 106 - grow))
-    context.addLine(to: CGPoint(x: 204 + grow / 2, y: 121))
-    context.addLine(to: CGPoint(x: 166 - grow, y: 137 + grow))
-    context.closePath()
-    context.fillPath()
+    let beak = CGMutablePath()
+    beak.move(to: at(166 - grow, 106 - grow))
+    beak.addLine(to: at(204 + grow / 2, 121))
+    beak.addLine(to: at(166 - grow, 137 + grow))
+    beak.closeSubpath()
+    fill(beak, 0xFF9A3D, 0xF2670A, from: at(0, 106).y, to: at(0, 137).y, shadow: (14, 6, color(0x8A4B00, 0.3)))
     return rep.representation(using: .png, properties: [:])!
 }
 
@@ -72,4 +140,5 @@ task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 task.arguments = ["-c", "icns", iconset.path, "-o", out.appendingPathComponent("AppIcon.icns").path]
 try task.run()
 task.waitUntilExit()
+if CommandLine.arguments.contains("--keep") { exit(0) }
 try? FileManager.default.removeItem(at: iconset)

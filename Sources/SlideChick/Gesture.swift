@@ -42,7 +42,7 @@ final class SwipeTap {
                     return Unmanaged.passUnretained(event)
                 }
                 // Apps act on swipe events themselves (browsers go back, or jump to the top
-                // of the page). While Ribbon owns the gesture they should not see it.
+                // of the page). While SlideChick owns the gesture they should not see it.
                 if type == .scrollWheel {
                     let guarded = me.tracking || (me.scrollGuard && CACurrentMediaTime() - me.endedAt < 1.5)
                     return guarded && me.swallowSwipes?() == true ? nil : Unmanaged.passUnretained(event)
