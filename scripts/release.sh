@@ -4,6 +4,10 @@
 #
 #   scripts/release.sh              build, sign, notarise, staple
 #   scripts/release.sh --no-notary  build and sign only, to check the packaging
+#   scripts/release.sh --publish    also create GitHub release v<version> with the DMG
+#                                   attached as SlideChick.dmg, which the website's
+#                                   download button links to. Needs the gh CLI, a clean
+#                                   working tree, and HEAD pushed.
 #
 # One-time setup on the Mac that makes releases. Put the answers in scripts/local.env,
 # which is not committed:
@@ -28,7 +32,18 @@ cd "$(dirname "$0")/.."
 [[ -f scripts/local.env ]] && source scripts/local.env
 
 NOTARISE=1
-[[ "$1" == "--no-notary" ]] && NOTARISE=0
+PUBLISH=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-notary) NOTARISE=0 ;;
+    --publish) PUBLISH=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
+if (( PUBLISH && !NOTARISE )); then
+  echo "--publish needs a notarised build; drop --no-notary." >&2
+  exit 1
+fi
 
 IDENTITY="${RELEASE_SIGN_ID:-}"
 if [[ -z "$IDENTITY" ]]; then
@@ -58,6 +73,29 @@ if (( NOTARISE )); then
 fi
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+TAG="v$VERSION"
+
+# Check everything publishing needs before spending minutes on a build.
+if (( PUBLISH )); then
+  if ! command -v gh >/dev/null; then
+    echo "--publish needs the GitHub CLI (brew install gh)." >&2
+    exit 1
+  fi
+  if [[ -n "$(git status --porcelain)" ]]; then
+    echo "Commit or stash your changes first, so the release matches what's on GitHub." >&2
+    exit 1
+  fi
+  git fetch -q origin
+  if ! git merge-base --is-ancestor HEAD "@{u}" 2>/dev/null; then
+    echo "Push your commits first, so the release tag points at code that's on GitHub." >&2
+    exit 1
+  fi
+  if gh release view "$TAG" >/dev/null 2>&1; then
+    echo "Release $TAG already exists. Bump CFBundleShortVersionString in Info.plist." >&2
+    exit 1
+  fi
+fi
+
 OUT=dist
 APP="$OUT/SlideChick.app"
 DMG="$OUT/SlideChick-$VERSION.dmg"
@@ -91,5 +129,17 @@ if (( NOTARISE )); then
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 else
   echo "==> Skipped notarising: this build will be blocked on other Macs"
+fi
+
+if (( PUBLISH )); then
+  echo "==> Publishing $TAG"
+  # Upload under a fixed name so releases/latest/download/SlideChick.dmg always works.
+  UPLOAD=$(mktemp -d)
+  cp "$DMG" "$UPLOAD/SlideChick.dmg"
+  gh release create "$TAG" "$UPLOAD/SlideChick.dmg" \
+    --target "$(git rev-parse HEAD)" \
+    --title "SlideChick $VERSION" \
+    --generate-notes
+  rm -rf "$UPLOAD"
 fi
 echo "done: $DMG"

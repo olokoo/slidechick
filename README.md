@@ -55,6 +55,8 @@ SIGN_ID="Apple Development: Your Name (TEAMID)"
 
 It reads the certificate's name and the notarisation credential from `scripts/local.env`. The top of the script lists what to put there. Run `scripts/release.sh --no-notary` first to check signing and packaging without waiting on Apple.
 
+To ship a version, bump `CFBundleShortVersionString` in `Info.plist`, commit and push, then run `scripts/release.sh --publish`. It creates the GitHub release `v<version>` with the DMG attached as `SlideChick.dmg`, which the website's download button always points to.
+
 ## Layout
 
 - `Sources/SlideChick` is the app.
