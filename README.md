@@ -49,7 +49,11 @@ macOS ties the two permissions to the app's signature. To keep them across rebui
 SIGN_ID="Apple Development: Your Name (TEAMID)"
 ```
 
-`scripts/release.sh` makes a notarised `.dmg`; the setup it needs is described at the top of the script.
+## Releasing
+
+`scripts/release.sh` builds for Apple silicon and Intel, signs with a Developer ID certificate, notarises, and leaves `dist/SlideChick-<version>.dmg`.
+
+It reads the certificate's name and the notarisation credential from `scripts/local.env`. The top of the script lists what to put there. Run `scripts/release.sh --no-notary` first to check signing and packaging without waiting on Apple.
 
 ## Layout
 
