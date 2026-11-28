@@ -1,0 +1,8 @@
+// Cloudflare Workers config: serves the static website in site/ at slidechick.com.
+{
+  "name": "slidechick",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./site"
+  }
+}
