@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Source for site/og.png, the 1200x630 link-preview image. Regenerate with scripts/share-images.sh -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Figtree:wght@500&display=swap">
+<style>
+:root { --yolk: #FFD23F; --pale: #FFF3B8; --beak: #FF7A1A; --night: #1E1B3A; --down: #F6F5FA; }
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+body { background: var(--yolk); color: var(--night); font-family: Figtree, sans-serif; position: relative; }
+.text { position: absolute; left: 80px; top: 86px; width: 600px; }
+.name { display: flex; align-items: center; gap: 18px; font-family: Fredoka, sans-serif; font-weight: 600; font-size: 44px; }
+h1 { margin: 40px 0 0; font-family: Fredoka, sans-serif; font-weight: 700; font-size: 88px; line-height: 0.98; letter-spacing: -0.01em; }
+p { margin: 28px 0 0; font-size: 30px; line-height: 1.35; font-weight: 500; }
+.site { position: absolute; left: 80px; bottom: 60px; font-family: Fredoka, sans-serif; font-weight: 600; font-size: 30px; }
+
+/* A row of windows running off the right edge, one focused. */
+.row { position: absolute; left: 720px; top: 250px; display: flex; gap: 22px; }
+.win { width: 300px; height: 300px; border-radius: 20px; overflow: hidden; background: var(--down); display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(30, 27, 58, 0.18); }
+.win.dim { filter: brightness(0.82) saturate(0.7); }
+.win.focus { box-shadow: 0 0 0 7px var(--night), 0 14px 36px rgba(30, 27, 58, 0.3); }
+.bar { flex: 0 0 40px; display: flex; align-items: center; gap: 9px; padding: 0 16px; background: #E4E1EF; }
+.bar b { width: 13px; height: 13px; border-radius: 50%; background: #C0BCD8; }
+.focus .bar b:first-child { background: var(--beak); }
+.focus .bar b:nth-child(2) { background: var(--yolk); }
+.body { flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.body i { display: block; height: 12px; border-radius: 6px; background: #C9C5DE; }
+.pic { flex: 1; border-radius: 12px; background: linear-gradient(135deg, var(--yolk), var(--beak)); }
+.mascot { position: absolute; left: 790px; top: 40px; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="name">
+      <svg width="64" height="64" viewBox="0 0 220 220"><rect width="220" height="220" rx="50" fill="#FFF3B8"/><circle cx="98" cy="122" r="74" fill="#FFD23F"/><circle cx="126" cy="102" r="11" fill="#1E1B3A"/><path d="M166 104l40 17l-40 18z" fill="#FF7A1A"/></svg>
+      SlideChick
+    </div>
+    <h1>Slide between your windows.</h1>
+    <p>Every window on your Mac in one row. Swipe three fingers to move along it.</p>
+  </div>
+  <div class="site">slidechick.com · free for macOS</div>
+
+  <svg class="mascot" width="260" height="217" viewBox="0 0 240 200">
+    <path d="M14 96h44M4 122h58M22 148h40" stroke="#1E1B3A" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <g transform="rotate(7 130 110)">
+      <path d="M124 30q-4-16 8-20q-2 12 5 17q7-12 16-9q-9 7-9 17z" fill="#FFF3B8"/>
+      <ellipse cx="118" cy="122" rx="62" ry="54" fill="#FFF3B8"/>
+      <circle cx="136" cy="72" r="42" fill="#FFF3B8"/>
+      <ellipse cx="100" cy="126" rx="27" ry="18" fill="#F2B705" transform="rotate(-18 100 126)"/>
+      <circle cx="150" cy="66" r="6" fill="#1E1B3A"/>
+      <circle cx="152" cy="64" r="2" fill="#FFFFFF"/>
+      <circle cx="134" cy="86" r="8" fill="#FF9E80"/>
+      <path d="M174 70l26 9l-26 10z" fill="#FF7A1A"/>
+      <path d="M102 172v14m-9 0h18M134 172v14m-9 0h18" stroke="#FF7A1A" stroke-width="6" stroke-linecap="round" fill="none"/>
+    </g>
+  </svg>
+
+  <div class="row">
+    <div class="win focus"><div class="bar"><b></b><b></b><b></b></div><div class="body"><div class="pic"></div><i style="width:80%"></i><i style="width:55%"></i></div></div>
+    <div class="win dim"><div class="bar"><b></b><b></b><b></b></div><div class="body"><i style="width:90%"></i><i style="width:70%"></i><i style="width:85%"></i><i style="width:40%"></i></div></div>
+  </div>
+</body>
+</html>
