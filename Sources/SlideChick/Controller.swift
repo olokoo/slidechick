@@ -49,6 +49,9 @@ final class Controller {
     private let overviewNotch: CGFloat = 0.045
 
     private var windows: [ManagedWindow] = []
+    /// Windows the controller for the previous display was managing; see `adopt(from:)`.
+    private var carried: Set<CGWindowID> = []
+    private var arrangeRetries = 0
     /// How many windows are on the ribbon.
     var windowCount: Int { windows.count }
     private var restoreFrames: [(element: AXUIElement, frame: CGRect)] = []
@@ -103,6 +106,8 @@ final class Controller {
     private var pendingKey: Hotkeys.Action?
     /// Release speed (points per second) above which a swipe counts as a flick.
     private let flickSpeed: CGFloat = 200
+    /// How long a capture may take before it is given up on (they normally take under a second).
+    private let captureDeadline: Double = 2.5
 
     init(screen: NSScreen) {
         geom = ScreenGeom(screen: screen)
@@ -245,7 +250,7 @@ final class Controller {
     /// Lines the current Space's windows up side by side, keeping existing strip order.
     func arrange() {
         guard state == .idle, isHome else { return }
-        let found = WindowScanner.discover(geom: geom)
+        let found = WindowScanner.discover(geom: geom, including: carried)
         let known = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let foundIDs = Set(found.map(\.id))
         let kept = windows.filter { foundIDs.contains($0.id) }
@@ -302,6 +307,7 @@ final class Controller {
         mover.forget()
         applyReal(offset)
         Log.write("arrange: \(windows.count) windows, strip \(Int(contentWidth)) pt, offset \(Int(offset))")
+        if windows.isEmpty { retryArrange() } else { carried = [] }
         updateRingSoon(after: 0.3)
         saveOrder()
         saveWidths()
@@ -422,6 +428,7 @@ final class Controller {
             }
             samples = []
             beganAt = CACurrentMediaTime()
+            shownAfter = -1
             moveCount = 0
             maxMoveGap = 0
             state = .dragging
@@ -870,53 +877,78 @@ final class Controller {
         let ids = windows.map(\.id)
         let (full, partial) = visibility()
         let t0 = CACurrentMediaTime()
+        // ScreenCaptureKit very occasionally never answers. Without a deadline the swipe
+        // (or focus scroll) that is waiting on the pictures waits forever, and every
+        // later swipe queues up behind it: the ribbon is stuck until SlideChick is
+        // relaunched. Captures normally take well under a second, so after a few
+        // seconds give up and carry on as if the capture had failed.
+        var answered = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(captureDeadline))
+            guard !answered else { return }
+            answered = true
+            Log.write(String(format: "capture: no answer after %.0f s, carrying on without pictures (state %@)",
+                             self.captureDeadline, "\(self.state)"))
+            self.captureArrived(nil, token: token, partial: [])
+        }
         Task { @MainActor in
             let snap = await capturer.snapshot(ids: ids, visible: full, geom: geom)
             let ms = (CACurrentMediaTime() - t0) * 1000
-            Log.write(String(format: "capture: %d/%d windows in %.1f ms (%@)%@", snap?.images.count ?? 0, ids.count,
-                             ms, self.capturer.lastDetail, snap == nil ? " (FAILED)" : ""))
-            guard token == self.captureToken else { return }
-            guard let snap else {
-                self.captureFailed = true
-                if self.state == .overviewOpening {
-                    self.overviewPending = false
-                    self.state = .idle
-                }
-                if self.state == .settling, self.pendingVelocity != nil {
-                    self.pendingVelocity = nil
-                    self.applyReal(self.offset)
-                    self.state = .idle
-                }
-                return
-            }
-            switch self.state {
-            case .armed:
-                self.readySnapshot = snap
-            case .overviewOpening:
-                if self.overviewPending {
-                    self.prepareOverview(snap)
-                    if self.overviewOpenOnArrival { self.settleOverviewOpen() }
-                }
-            case .dragging:
-                self.readySnapshot = snap
-                self.showIfReady()
-            case .settling:
-                if let v = self.pendingVelocity {
-                    self.pendingVelocity = nil
-                    self.overlay.show(snap, windows: self.windows,
-                                      positions: self.positions(at: self.resisted(self.dragOffset)),
-                                      ring: self.ringForOverlay(self.focusAfterSettle ?? self.ringedID))
-                    self.focusRing.hide()
-                    self.overlayVisible = true
-                    self.settle(velocity: v)
-                }
-            default:
-                break
-            }
+            Log.write(String(format: "capture: %d/%d windows in %.1f ms (%@)%@%@", snap?.images.count ?? 0, ids.count,
+                             ms, self.capturer.lastDetail, snap == nil ? " (FAILED)" : "",
+                             answered ? " (too late, ignored)" : ""))
+            guard !answered else { return }
+            answered = true
+            self.captureArrived(snap, token: token, partial: partial)
+        }
+    }
 
-            // Windows cut off by the screen edge were shown from the cache; replace
-            // them with a current image as soon as the slow path delivers one.
-            guard !partial.isEmpty else { return }
+    /// What a capture started by `startCapture` came back with (nil: failed or timed out).
+    private func captureArrived(_ snap: Snapshot?, token: Int, partial: Set<CGWindowID>) {
+        guard token == captureToken else { return }
+        guard let snap else {
+            captureFailed = true
+            if state == .overviewOpening {
+                overviewPending = false
+                state = .idle
+            }
+            if state == .settling, pendingVelocity != nil {
+                pendingVelocity = nil
+                applyReal(offset)
+                state = .idle
+                afterSettle()
+            }
+            return
+        }
+        switch state {
+        case .armed:
+            readySnapshot = snap
+        case .overviewOpening:
+            if overviewPending {
+                prepareOverview(snap)
+                if overviewOpenOnArrival { settleOverviewOpen() }
+            }
+        case .dragging:
+            readySnapshot = snap
+            showIfReady()
+        case .settling:
+            if let v = pendingVelocity {
+                pendingVelocity = nil
+                overlay.show(snap, windows: windows,
+                             positions: positions(at: resisted(dragOffset)),
+                             ring: ringForOverlay(focusAfterSettle ?? ringedID))
+                focusRing.hide()
+                overlayVisible = true
+                settle(velocity: v)
+            }
+        default:
+            break
+        }
+
+        // Windows cut off by the screen edge were shown from the cache; replace
+        // them with a current image as soon as the slow path delivers one.
+        guard !partial.isEmpty else { return }
+        Task { @MainActor in
             let fresh = await self.capturer.slow(ids: Array(partial), scale: self.geom.scale)
             guard token == self.captureToken, !fresh.isEmpty else { return }
             if self.overlayVisible {
@@ -1927,6 +1959,27 @@ final class Controller {
     func adopt(from old: Controller) {
         restoreFrames = old.restoreFrames
         homeSpace = old.homeSpace
+        // The ribbon's windows were laid out for the old display, so most of them may
+        // not be on this one at all. They are still the ribbon: look for them anyway.
+        carried = Set(old.windows.map(\.id))
+    }
+
+    /// Found nothing to manage. Straight after a display change that is usually because
+    /// macOS has not finished moving the windows over (or their apps are not answering
+    /// Accessibility yet), and nothing else would look again until a window opened or
+    /// closed. So look a few more times, a little longer apart each time.
+    private func retryArrange() {
+        let onScreen = WindowScanner.onScreen(geom: geom)
+        let here = onScreen.filter { geom.full.intersects($0.frame) }.count
+        Log.write("arrange: found nothing (\(onScreen.count) windows on screen, \(here) on this display, "
+                  + "\(carried.count) carried over), try \(arrangeRetries + 1) of 5")
+        guard arrangeRetries < 5 else { return }
+        arrangeRetries += 1
+        let delay = 0.5 * Double(arrangeRetries)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.windows.isEmpty else { return }
+            self.arrange()
+        }
     }
 
     /// Shuts this controller down for good; another takes over.

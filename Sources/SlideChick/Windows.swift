@@ -139,11 +139,13 @@ enum WindowScanner {
     }
 
     /// Standard, non-minimised, non-fullscreen windows on the managed screen that
-    /// we can also drive through Accessibility. Returned front to back.
-    static func discover(geom: ScreenGeom) -> [ManagedWindow] {
+    /// we can also drive through Accessibility. Returned front to back. Windows in
+    /// `including` count even when they are not on the managed screen.
+    static func discover(geom: ScreenGeom, including: Set<CGWindowID> = []) -> [ManagedWindow] {
         let candidates = onScreen(geom: geom).filter {
             $0.frame.width >= 200 && $0.frame.height >= 150
-                && geom.full.intersects($0.frame)  // parked windows only overlap by a sliver
+                && (geom.full.intersects($0.frame)  // parked windows only overlap by a sliver
+                    || including.contains($0.id))
         }
         var elements: [CGWindowID: AXUIElement] = [:]
         for pid in Set(candidates.map(\.pid)) {
