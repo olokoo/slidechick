@@ -35,7 +35,7 @@ enum Report {
         ("could not move window", "Accessibility refused to move a window"),
         ("arrange: found nothing", "no windows found to manage"),
         ("arrange: 0 windows", "the ribbon started empty"),
-        ("main thread:", "SlideChick stopped responding for a while"),
+        ("main thread: not responding", "SlideChick stopped responding for 2 s or more"),
         ("stuck:", "SlideChick noticed it was stuck"),
         ("shareable content failed", "ScreenCaptureKit could not list windows"),
     ]
@@ -154,10 +154,12 @@ enum Report {
 }
 
 /// Notices when the main thread stops responding: a thread of its own checks in with
-/// it twice a second. A freeze longer than `threshold` is logged, sampled with
-/// /usr/bin/sample while it is still happening (that is what shows where it is stuck),
-/// and reported once the app is responding again.
+/// it four times a second. Two seconds without an answer starts /usr/bin/sample in the
+/// background, so the sample covers the freeze while it is still happening (that is
+/// what shows where it is stuck). A freeze that lasts `threshold` or longer is reported
+/// once the app answers again; for a shorter one the sample is thrown away.
 final class FreezeWatch: @unchecked Sendable {
+    private let sampleAfter: Double = 2
     private let threshold: Double = 4
     private let lock = NSLock()
     private var lastBeat = CACurrentMediaTime()  // guarded by `lock`
@@ -173,37 +175,47 @@ final class FreezeWatch: @unchecked Sendable {
 
     private func run() {
         var frozenSince: CFTimeInterval?
-        var sample: URL?
+        var sampling: (task: Process, url: URL)?
         while true {
             DispatchQueue.main.async { [self] in
                 lock.lock()
                 lastBeat = CACurrentMediaTime()
                 lock.unlock()
             }
-            Thread.sleep(forTimeInterval: 0.5)
+            Thread.sleep(forTimeInterval: 0.25)
             lock.lock()
             let beat = lastBeat
             lock.unlock()
             // (Nothing counts while the Mac sleeps: this clock stops too.)
             let stall = CACurrentMediaTime() - beat
-            if frozenSince == nil, stall > threshold {
+            if frozenSince == nil, stall > sampleAfter {
                 frozenSince = beat
                 Log.write(String(format: "main thread: not responding for %.1f s, sampling it", stall))
-                sample = takeSample()
-            } else if let since = frozenSince, stall < 1 {
+                sampling = startSample()
+            } else if let since = frozenSince, stall < 0.5 {
+                // The beats queued up during the freeze all ran the moment it ended, so
+                // the newest one is when the main thread came back (to within a beat).
                 let seconds = beat - since
-                Log.write(String(format: "main thread: responding again after %.1f s", seconds))
                 frozenSince = nil
-                let taken = sample
-                sample = nil
+                Log.write(String(format: "main thread: responding again after %.1f s", seconds))
+                var sample: URL?
+                if let (task, url) = sampling {
+                    task.waitUntilExit()
+                    let ok = task.terminationStatus == 0 && FileManager.default.fileExists(atPath: url.path)
+                    if !ok { Log.write("main thread: sample exited \(task.terminationStatus)") }
+                    if ok, seconds >= threshold { sample = url } else { try? FileManager.default.removeItem(at: url) }
+                }
+                sampling = nil
+                guard seconds >= threshold else { continue }
                 DispatchQueue.main.async { [self] in
-                    MainActor.assumeIsolated { onRecovered?(seconds, taken) }
+                    MainActor.assumeIsolated { onRecovered?(seconds, sample) }
                 }
             }
         }
     }
 
-    private func takeSample() -> URL? {
+    /// Starts sampling the app for three seconds, without waiting for it to finish.
+    private func startSample() -> (Process, URL)? {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         let folder = Log.url.deletingLastPathComponent().appendingPathComponent("SlideChick Reports")
@@ -211,18 +223,15 @@ final class FreezeWatch: @unchecked Sendable {
         let url = folder.appendingPathComponent("SlideChick \(stamp.string(from: Date())) freeze sample.txt")
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-        task.arguments = ["\(getpid())", "2", "-mayDie", "-file", url.path]
+        task.arguments = ["\(getpid())", "3", "-mayDie", "-file", url.path]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         do {
             try task.run()
-            task.waitUntilExit()
         } catch {
             Log.write("main thread: could not run sample, \(error.localizedDescription)")
             return nil
         }
-        let ok = task.terminationStatus == 0 && FileManager.default.fileExists(atPath: url.path)
-        if !ok { Log.write("main thread: sample exited \(task.terminationStatus)") }
-        return ok ? url : nil
+        return (task, url)
     }
 }
