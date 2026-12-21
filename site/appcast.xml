@@ -6,6 +6,15 @@
     <description>New versions of SlideChick. Read by the app's updater.</description>
     <language>en</language>
     <item>
+      <title>SlideChick 0.1.3</title>
+      <pubDate>Mon, 21 Dec 2026 21:49:54 GMT</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>0.1.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<ul><li>Freeze reports sample the freeze itself and give its real length</li><li>Keep looking for windows for a minute after a monitor switch</li><li>Stop a busy or launching app from freezing SlideChick</li><li>Release script: keep the appcast step&#x27;s newline escapes as escapes</li></ul>]]></description>
+      <enclosure url="https://github.com/olokoo/slidechick/releases/download/v0.1.3/SlideChick.dmg" type="application/octet-stream" sparkle:edSignature="XQ1qUGkALRaZIOFA9LHP/imCiQvZGzTM3k3/o65OmY3M1nTiiwXaapiGyUwJLHyXEdbPgHmc73T4IEYm/3CWDg==" length="3149715" />
+    </item>
+    <item>
       <title>SlideChick 0.1.2</title>
       <pubDate>Mon, 21 Dec 2026 20:56:33 GMT</pubDate>
       <sparkle:version>3</sparkle:version>
