@@ -199,9 +199,7 @@ head = """<?xml version="1.0" encoding="utf-8"?>
     <description>New versions of SlideChick. Read by the app's updater.</description>
     <language>en</language>
 """
-tail = "  </channel>
-</rss>
-"
+tail = "  </channel>\n</rss>\n"
 existing = open(path).read() if os.path.exists(path) else head + tail
 items = "".join(f"<li>{html.escape(line)}</li>" for line in notes.splitlines() if line.strip())
 url = f"https://github.com/olokoo/slidechick/releases/download/{tag}/SlideChick.dmg"
@@ -216,8 +214,7 @@ item = f"""    <item>
     </item>
 """
 # Newest first, just after the channel's own details.
-marker = "    <language>en</language>
-"
+marker = "    <language>en</language>\n"
 assert marker in existing, "site/appcast.xml is missing its <language> line"
 open(path, "w").write(existing.replace(marker, marker + item, 1))
 PY
