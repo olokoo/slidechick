@@ -6,6 +6,15 @@
     <description>New versions of SlideChick. Read by the app's updater.</description>
     <language>en</language>
     <item>
+      <title>SlideChick 0.1.4</title>
+      <pubDate>Mon, 21 Dec 2026 21:54:49 GMT</pubDate>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<ul><li>Stop slow apps from making window switches lag</li></ul>]]></description>
+      <enclosure url="https://github.com/olokoo/slidechick/releases/download/v0.1.4/SlideChick.dmg" type="application/octet-stream" sparkle:edSignature="xiBDWUhyZaECyjq/vs4BWnATgWbqj4fIGm2lRJW1o/1u0pqvBiwHUfXAKMjiLwzZcrc4tVpMwn1v6hqUtk7jAw==" length="3165108" />
+    </item>
+    <item>
       <title>SlideChick 0.1.3</title>
       <pubDate>Mon, 21 Dec 2026 21:49:54 GMT</pubDate>
       <sparkle:version>4</sparkle:version>
