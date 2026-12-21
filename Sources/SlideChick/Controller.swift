@@ -948,7 +948,20 @@ final class Controller {
         // relaunched. Captures normally take well under a second, so after a few
         // seconds give up and carry on as if the capture had failed.
         var answered = false
+        var startedFromCache = false
         captureWaitingSince = t0
+        // Fresh pictures usually take 25-60 ms, but sometimes over a second (the window
+        // server busy with the idle refresh, say), and the slide waited all that time.
+        // Past a short wait, start with the last pictures taken; fresh ones replace them
+        // as soon as they come.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !answered, token == self.captureToken, let cached = self.capturer.cachedSnapshot(ids: ids) else { return }
+            answered = true
+            startedFromCache = true
+            Log.write("capture: still waiting after 150 ms, starting with the last pictures taken")
+            self.captureArrived(cached, token: token, partial: [])
+        }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(captureDeadline))
             guard !answered else { return }
@@ -962,7 +975,16 @@ final class Controller {
             let ms = (CACurrentMediaTime() - t0) * 1000
             Log.write(String(format: "capture: %d/%d windows in %.1f ms (%@)%@%@", snap?.images.count ?? 0, ids.count,
                              ms, self.capturer.lastDetail, snap == nil ? " (FAILED)" : "",
-                             answered ? " (too late, ignored)" : ""))
+                             startedFromCache ? " (replacing the last pictures)" : answered ? " (too late, ignored)" : ""))
+            if startedFromCache, let snap, token == self.captureToken {
+                // Swap in the fresh pictures wherever the earlier ones are still in use.
+                if self.overlayVisible {
+                    self.overlay.update(snap.images)
+                } else if self.readySnapshot != nil {
+                    self.readySnapshot!.images.merge(snap.images) { _, new in new }
+                }
+                return
+            }
             guard !answered else { return }
             answered = true
             self.captureArrived(snap, token: token, partial: partial)

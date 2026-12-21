@@ -141,6 +141,12 @@ final class Capturer {
     private var appTransmissions: [pid_t: Double] = [:]
     private var owners: [CGWindowID: pid_t] = [:]
     private var useFast = FastCapture.available
+    /// Captures in a row in which the fast path returned nothing at all, and when to
+    /// try it again after giving up on it. One empty answer means little: the window
+    /// may have been closing at that moment. That alone used to switch the fast path
+    /// off for good, and every swipe after it waited ~200 ms for ScreenCaptureKit.
+    private var fastMisses = 0
+    private var fastRetryAt = Date.distantPast
     private(set) var lastDetail = ""
 
     private nonisolated static let ciContext = CIContext(options: [.cacheIntermediates: false])
@@ -344,13 +350,23 @@ final class Capturer {
         }
     }
 
+    /// The most recent pictures of all these windows, without taking any new ones,
+    /// if there is a picture of every one of them.
+    func cachedSnapshot(ids: [CGWindowID]) -> Snapshot? {
+        guard let desktop, ids.allSatisfy({ cache[$0] != nil }) else { return nil }
+        var snap = Snapshot(desktop: desktop, blurred: blurred, images: cache.filter { ids.contains($0.key) })
+        for id in ids { snap.transmission[id] = CGFloat(transmission(for: id)) }
+        return snap
+    }
+
     /// Images for a swipe that is starting now. `visible` are the windows entirely on screen.
     func snapshot(ids: [CGWindowID], visible: Set<CGWindowID>, geom: ScreenGeom) async -> Snapshot? {
         if desktop == nil { await refresh(ids: ids, geom: geom) }
         guard let desktop else { return nil }
 
         var fastCount = 0
-        if useFast {
+        let tryingAgain = !useFast && FastCapture.available && Date() >= fastRetryAt
+        if useFast || tryingAgain {
             let targets = ids.filter(visible.contains)
             let shots: [Shot?] = await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInteractive).async {
@@ -371,8 +387,16 @@ final class Capturer {
                 }
             }
             if !targets.isEmpty, fastCount == 0 {
-                Log.write("capture: fast path returned nothing, using ScreenCaptureKit only")
-                useFast = false
+                fastMisses += 1
+                if useFast, fastMisses >= 3 {
+                    Log.write("capture: fast path returned nothing 3 times running, using ScreenCaptureKit for a minute")
+                    useFast = false
+                }
+                if !useFast { fastRetryAt = Date().addingTimeInterval(60) }
+            } else if fastCount > 0 {
+                if !useFast { Log.write("capture: fast path works again") }
+                fastMisses = 0
+                useFast = true
             }
         }
 
