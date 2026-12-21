@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>SlideChick</title>
+    <link>https://slidechick.com/</link>
+    <description>New versions of SlideChick. Read by the app's updater.</description>
+    <language>en</language>
+    <item>
+      <title>SlideChick 0.1.2</title>
+      <pubDate>Mon, 21 Dec 2026 20:56:33 GMT</pubDate>
+      <sparkle:version>3</sparkle:version>
+      <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<ul><li>Restart SlideChick from the menu with a problem report, and recover by itself when stuck</li><li>Automatic updates through Sparkle</li></ul>]]></description>
+      <enclosure url="https://github.com/olokoo/slidechick/releases/download/v0.1.2/SlideChick.dmg" type="application/octet-stream" sparkle:edSignature="cUlz4vOxQWvRQnDwIkBzo+K+dkfReoX+R3LvmaDoqwh4pbN13S0BKq0JYQeS/AUFcNJi4Xop3NiQBzBNEW4eCQ==" length="3147492" />
+    </item>
+  </channel>
+</rss>
