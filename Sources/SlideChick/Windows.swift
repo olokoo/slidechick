@@ -69,6 +69,18 @@ enum AX {
         return windowID(value as! AXUIElement)
     }
 
+    private static let lookupQueue = DispatchQueue(label: "slidechick.focus-lookup", qos: .userInitiated)
+
+    /// The same question, asked off the main thread: some apps take a few hundred
+    /// milliseconds to answer (Messages, mail clients), and the whole of SlideChick
+    /// used to wait with them every time focus changed. `done` runs on the main thread.
+    static func focusedWindow(pid: pid_t, then done: @escaping @MainActor (CGWindowID?) -> Void) {
+        lookupQueue.async {
+            let id = focusedWindow(pid: pid)
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(id) } }
+        }
+    }
+
     /// Gives a window keyboard focus: its app comes to the front with this window as its main one.
     static func focus(_ element: AXUIElement, pid: pid_t) {
         AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)

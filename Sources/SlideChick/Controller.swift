@@ -52,6 +52,9 @@ final class Controller {
     /// Windows the controller for the previous display was managing; see `adopt(from:)`.
     private var carried: Set<CGWindowID> = []
     private var arrangeRetries = 0
+    /// Focus lookups in progress, and the newest one waiting behind each; see `askFocused`.
+    private var lookupsOut: Set<String> = []
+    private var lookupsQueued: [String: (pid: pid_t, done: (CGWindowID?) -> Void)] = [:]
     /// How many windows are on the ribbon.
     var windowCount: Int { windows.count }
     private var restoreFrames: [(element: AXUIElement, frame: CGRect)] = []
@@ -762,22 +765,33 @@ final class Controller {
         // belongs on the window we asked for, not on whichever one still has focus;
         // otherwise it flashes back onto the old window for a frame or two.
         //
-        // Asking an app what it has focused blocks until it answers, and some are slow
-        // (Messages can take 80 ms). So it is never asked while anything is moving, and
-        // not at all while we already know the answer we are waiting for.
+        // Asking an app what it has focused takes as long as the app takes to answer, and
+        // some are slow (Messages: 200 ms). So it is asked off the main thread, never while
+        // anything is moving, and not at all while we already know the answer.
         guard state == .idle, isHome, Settings.focusRing else {
             if ringedID != nil { Log.write("ring: off (state \(state))") }
             ringedID = nil
             focusRing.hide()
             return
         }
-        var focused: CGWindowID?
         if let expected = expectedFocus, CACurrentMediaTime() <= expected.until {
-            focused = expected.id
-        } else {
-            expectedFocus = nil
-            focused = NSWorkspace.shared.frontmostApplication.flatMap { AX.focusedWindow(pid: $0.processIdentifier) }
+            showRing(on: expected.id, expected: true)
+            return
         }
+        expectedFocus = nil
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            showRing(on: nil, expected: false)
+            return
+        }
+        askFocused("ring", pid: pid) { [weak self] id in
+            // Things may have moved on while the app was answering.
+            guard let self, self.state == .idle, self.isHome, Settings.focusRing else { return }
+            if let expected = self.expectedFocus, CACurrentMediaTime() <= expected.until { return }
+            self.showRing(on: id, expected: false)
+        }
+    }
+
+    private func showRing(on focused: CGWindowID?, expected: Bool) {
         guard
               let id = focused, let w = windows.first(where: { $0.id == id }),
               let x = positions(at: offset)[id].map({ $0.rounded() }), !isParked(w, x: x) else {
@@ -785,7 +799,7 @@ final class Controller {
             focusRing.hide()
             return
         }
-        if ringedID != id { Log.write("ring: on \(id)\(expectedFocus != nil ? " (expected)" : " (asked)")") }
+        if ringedID != id { Log.write("ring: on \(id)\(expected ? " (expected)" : " (asked)")") }
         ringedID = id
         focusRing.show(around: CGRect(x: x, y: w.frame.minY, width: w.frame.width, height: w.frame.height),
                        cornerRadius: cornerRadius(of: id), below: id)
@@ -815,8 +829,20 @@ final class Controller {
     private func focusAligned() {
         guard let id = focusAfterSettle, let w = windows.first(where: { $0.id == id }) else { return }
         focusAfterSettle = nil
-        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-           front == w.pid, AX.focusedWindow(pid: front) == id { return }
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front == w.pid else {
+            give(focusTo: w)
+            return
+        }
+        // Its app is in front already: only act if some other of its windows has focus.
+        askFocused("landing", pid: front) { [weak self] focused in
+            guard let self, self.state == .idle, focused != id,
+                  let w = self.windows.first(where: { $0.id == id }) else { return }
+            self.give(focusTo: w)
+        }
+    }
+
+    private func give(focusTo w: ManagedWindow) {
+        let id = w.id
         lastFocusedID = id
         expectedFocus = (id, CACurrentMediaTime() + 0.6)
         updateRingSoon(after: 0.65)  // if the focus never arrived, go back to the truth
@@ -843,9 +869,17 @@ final class Controller {
             closeOverview(order: overview.currentOrder, picked: id)
             return
         }
-        guard state == .idle, isHome, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let id = AX.focusedWindow(pid: pid),
-              let index = windows.firstIndex(where: { $0.id == id }) else { return }
+        guard state == .idle, isHome, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+        askFocused("follow", pid: pid) { [weak self] id in
+            guard let self, let id, self.state == .idle, self.isHome,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+            self.bringIntoView(id)
+        }
+    }
+
+    /// The focused window is `id`; if it is not entirely in view, slide it in.
+    private func bringIntoView(_ id: CGWindowID) {
+        guard let index = windows.firstIndex(where: { $0.id == id }) else { return }
         lastFocusedID = id
         let w = windows[index]
         let x = positions(at: offset)[id] ?? 0
@@ -862,6 +896,27 @@ final class Controller {
         guard abs(target - offset) > 0.5 else { return }
         Log.write(String(format: "focus: window %d out of view, scrolling %.0f -> %.0f", id, offset, target))
         scroll(to: target)
+    }
+
+    /// Asks an app which window it has focused, without making SlideChick wait for the
+    /// answer. One focus change arrives as a burst of events (five within 2 ms is
+    /// normal), so while a question of this `kind` is out, newer ones replace each other
+    /// in a queue of one: at most two lookups per burst, and only the newest is answered.
+    private func askFocused(_ kind: String, pid: pid_t, then done: @escaping (CGWindowID?) -> Void) {
+        guard !lookupsOut.contains(kind) else {
+            lookupsQueued[kind] = (pid, done)
+            return
+        }
+        lookupsOut.insert(kind)
+        AX.focusedWindow(pid: pid) { [weak self] id in
+            guard let self else { return }
+            self.lookupsOut.remove(kind)
+            if let next = self.lookupsQueued.removeValue(forKey: kind) {
+                self.askFocused(kind, pid: next.pid, then: next.done)  // stale by now; ask again
+            } else {
+                done(id)
+            }
+        }
     }
 
     /// Glides the strip to a stop without a swipe, using the same overlay as one.
