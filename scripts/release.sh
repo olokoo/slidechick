@@ -6,8 +6,12 @@
 #   scripts/release.sh --no-notary  build and sign only, to check the packaging
 #   scripts/release.sh --publish    also create GitHub release v<version> with the DMG
 #                                   attached as SlideChick.dmg, which the website's
-#                                   download button links to. Needs the gh CLI, a clean
-#                                   working tree, and HEAD pushed.
+#                                   download button links to, then add it to
+#                                   site/appcast.xml and push, which is how installed
+#                                   copies hear about it (Sparkle). Needs the gh CLI, a
+#                                   clean working tree, and HEAD pushed.
+#
+# Release notes are the subjects of the commits since the last release.
 #
 # One-time setup on the Mac that makes releases. Put the answers in scripts/local.env,
 # which is not committed:
@@ -27,6 +31,16 @@
 #           xcrun notarytool store-credentials slidechick-notary \
 #             --apple-id YOU@EXAMPLE.COM --team-id TEAMID --password APP-SPECIFIC-PASSWORD
 #           NOTARY_PROFILE=slidechick-notary
+#
+#   3. The Sparkle update-signing key. Its public half is SUPublicEDKey in Info.plist.
+#      Keep the private half in a file only you can read, outside the repo, so
+#      releases work over SSH too (the keychain cannot ask for permission there):
+#        SPARKLE_KEY_FILE=~/.config/slidechick/sparkle-ed-key
+#      Without it the key is read from the login keychain. Keep a backup either way:
+#      without that key, copies already installed refuse every future update.
+#
+# Over SSH, unlock the keychain first so codesign can use the certificate:
+#   security unlock-keychain ~/Library/Keychains/login.keychain-db
 set -e
 cd "$(dirname "$0")/.."
 [[ -f scripts/local.env ]] && source scripts/local.env
@@ -73,7 +87,12 @@ if (( NOTARISE )); then
 fi
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Info.plist)
 TAG="v$VERSION"
+SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
+SPARKLE_KEY=()
+[[ -n "${SPARKLE_KEY_FILE:-}" ]] && SPARKLE_KEY=(--ed-key-file "${SPARKLE_KEY_FILE/#\~/$HOME}")
 
 # Check everything publishing needs before spending minutes on a build.
 if (( PUBLISH )); then
@@ -94,6 +113,22 @@ if (( PUBLISH )); then
     echo "Release $TAG already exists. Bump CFBundleShortVersionString in Info.plist." >&2
     exit 1
   fi
+  # Sparkle compares CFBundleVersion: an update has to have a higher one.
+  if grep -q "<sparkle:version>$BUILD</sparkle:version>" site/appcast.xml 2>/dev/null; then
+    echo "Build $BUILD is already in site/appcast.xml. Bump CFBundleVersion in Info.plist." >&2
+    exit 1
+  fi
+  # Make sure the update key can sign before spending minutes on a build and notarising.
+  [[ -x "$SPARKLE_BIN/sign_update" ]] || swift package resolve
+  PROBE=$(mktemp)
+  if ! "$SPARKLE_BIN/sign_update" "${SPARKLE_KEY[@]}" "$PROBE" >/dev/null; then
+    rm -f "$PROBE"
+    echo "Could not sign with the Sparkle key. Set SPARKLE_KEY_FILE in scripts/local.env (see step 3)." >&2
+    exit 1
+  fi
+  rm -f "$PROBE"
+  git fetch -q --tags origin
+  PREVIOUS=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
 fi
 
 OUT=dist
@@ -111,6 +146,7 @@ cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 echo "==> Signing as $IDENTITY"
+scripts/embed-sparkle.sh "$APP" "$BIN" "$IDENTITY" release
 codesign --force --options runtime --timestamp --sign "$IDENTITY" --identifier com.olokoo.slidechick "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
@@ -132,6 +168,11 @@ else
 fi
 
 if (( PUBLISH )); then
+  # What changed, from the commit subjects since the last release (site-only work left out).
+  RANGE=${PREVIOUS:+$PREVIOUS..}HEAD
+  NOTES=$(git log --no-merges --format=%s "$RANGE" | grep -vE '^(Site:|Appcast:)' || true)
+  [[ -z "$NOTES" ]] && NOTES="Small fixes."
+
   echo "==> Publishing $TAG"
   # Upload under a fixed name so releases/latest/download/SlideChick.dmg always works.
   UPLOAD=$(mktemp -d)
@@ -139,7 +180,59 @@ if (( PUBLISH )); then
   gh release create "$TAG" "$UPLOAD/SlideChick.dmg" \
     --target "$(git rev-parse HEAD)" \
     --title "SlideChick $VERSION" \
-    --generate-notes
+    --notes "$(print -r -- "$NOTES" | sed 's/^/- /')"
   rm -rf "$UPLOAD"
+
+  echo "==> Announcing $VERSION in site/appcast.xml"
+  # Signs the exact bytes people will download, with the key in the keychain.
+  SIGNATURE=$("$SPARKLE_BIN/sign_update" "${SPARKLE_KEY[@]}" "$DMG")
+  python3 - "$VERSION" "$BUILD" "$MIN_OS" "$TAG" "$SIGNATURE" "$NOTES" <<'PY'
+import sys, html, os
+from email.utils import formatdate
+version, build, min_os, tag, signature, notes = sys.argv[1:]
+path = "site/appcast.xml"
+head = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>SlideChick</title>
+    <link>https://slidechick.com/</link>
+    <description>New versions of SlideChick. Read by the app's updater.</description>
+    <language>en</language>
+"""
+tail = "  </channel>
+</rss>
+"
+existing = open(path).read() if os.path.exists(path) else head + tail
+items = "".join(f"<li>{html.escape(line)}</li>" for line in notes.splitlines() if line.strip())
+url = f"https://github.com/olokoo/slidechick/releases/download/{tag}/SlideChick.dmg"
+item = f"""    <item>
+      <title>SlideChick {version}</title>
+      <pubDate>{formatdate(usegmt=True)}</pubDate>
+      <sparkle:version>{build}</sparkle:version>
+      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>{min_os}</sparkle:minimumSystemVersion>
+      <description><![CDATA[<ul>{items}</ul>]]></description>
+      <enclosure url="{url}" type="application/octet-stream" {signature} />
+    </item>
+"""
+# Newest first, just after the channel's own details.
+marker = "    <language>en</language>
+"
+assert marker in existing, "site/appcast.xml is missing its <language> line"
+open(path, "w").write(existing.replace(marker, marker + item, 1))
+PY
+  git add site/appcast.xml
+  git commit -q -m "Appcast: SlideChick $VERSION"
+  git push -q origin HEAD
+  # The site deploys itself from the push (Cloudflare). Wait to see it live.
+  echo "==> Waiting for slidechick.com/appcast.xml to show $VERSION"
+  for i in {1..36}; do
+    if curl -fsSL "https://slidechick.com/appcast.xml?$(date +%s)" 2>/dev/null | grep -q "<sparkle:version>$BUILD</sparkle:version>"; then
+      echo "Live: installed copies will offer $VERSION at their next check."
+      break
+    fi
+    (( i == 36 )) && echo "Not live after 6 minutes. Check the site's Cloudflare deploy; the commit is pushed." >&2
+    sleep 10
+  done
 fi
 echo "done: $DMG"

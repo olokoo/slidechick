@@ -20,5 +20,6 @@ if [[ ! -f Resources/AppIcon.icns || Tools/make-icon.swift -nt Resources/AppIcon
   swift Tools/make-icon.swift Resources
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+scripts/embed-sparkle.sh "$APP" "$(swift build -c release --show-bin-path)" "${SIGN_ID:--}"
 codesign --force --sign "${SIGN_ID:--}" --identifier com.olokoo.slidechick "$APP"
 echo "built $APP"
