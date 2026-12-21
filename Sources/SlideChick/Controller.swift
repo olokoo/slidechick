@@ -1977,17 +1977,21 @@ final class Controller {
     }
 
     /// Found nothing to manage. Straight after a display change that is usually because
-    /// macOS has not finished moving the windows over (or their apps are not answering
-    /// Accessibility yet), and nothing else would look again until a window opened or
-    /// closed. So look a few more times, a little longer apart each time.
+    /// macOS has not finished moving the windows over, or their apps are too busy to
+    /// answer Accessibility; nothing else would look again until a window opened or
+    /// closed. So keep looking, further apart each time, for about a minute: the logs
+    /// show apps taking up to half a minute to answer after a monitor is plugged in.
     private func retryArrange() {
+        let delays: [Double] = [0.5, 1, 1.5, 2, 3, 5, 8, 10, 15, 15]
         let onScreen = WindowScanner.onScreen(geom: geom)
         let here = onScreen.filter { geom.full.intersects($0.frame) }.count
+        let more = arrangeRetries < delays.count
         Log.write("arrange: found nothing (\(onScreen.count) windows on screen, \(here) on this display, "
-                  + "\(carried.count) carried over), try \(arrangeRetries + 1) of 5")
-        guard arrangeRetries < 5 else { return }
+                  + "\(carried.count) carried over)"
+                  + (more ? ", looking again in \(delays[arrangeRetries]) s" : ", giving up"))
+        guard more else { return }
+        let delay = delays[arrangeRetries]
         arrangeRetries += 1
-        let delay = 0.5 * Double(arrangeRetries)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.windows.isEmpty else { return }
             self.arrange()
