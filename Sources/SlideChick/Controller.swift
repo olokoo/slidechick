@@ -57,7 +57,16 @@ final class Controller {
     private var restoreFrames: [(element: AXUIElement, frame: CGRect)] = []
     private var contentWidth: CGFloat = 0
 
-    private var state = State.idle
+    private var state = State.idle {
+        didSet { if state != oldValue { stateSince = CACurrentMediaTime() } }
+    }
+    /// When `state` last changed, and when the trackpad last said anything: together
+    /// they tell a state that is legitimately busy from one that is stuck.
+    private var stateSince = CACurrentMediaTime()
+    private var lastTouchEvent: CFTimeInterval = 0
+    /// The capture a swipe or scroll is waiting on, if any (when it started).
+    private var captureWaitingSince: CFTimeInterval?
+    private let startedAt = CACurrentMediaTime()
     /// Committed scroll offset: strip x that sits at the left edge of the screen.
     private var offset: CGFloat = 0
     /// Offset following the fingers, before edge resistance is applied.
@@ -392,6 +401,7 @@ final class Controller {
     // MARK: Swipe
 
     private func handle(_ event: SwipeTap.Event) {
+        lastTouchEvent = CACurrentMediaTime()
         switch event {
         case .began: began()
         case .moved(let dx, let dy): moved(dx, dy)
@@ -883,6 +893,7 @@ final class Controller {
         // relaunched. Captures normally take well under a second, so after a few
         // seconds give up and carry on as if the capture had failed.
         var answered = false
+        captureWaitingSince = t0
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(captureDeadline))
             guard !answered else { return }
@@ -906,6 +917,7 @@ final class Controller {
     /// What a capture started by `startCapture` came back with (nil: failed or timed out).
     private func captureArrived(_ snap: Snapshot?, token: Int, partial: Set<CGWindowID>) {
         guard token == captureToken else { return }
+        captureWaitingSince = nil
         guard let snap else {
             captureFailed = true
             if state == .overviewOpening {
@@ -2001,6 +2013,94 @@ final class Controller {
         if overview.isPrepared { overview.dismiss() }
         focusRing.remove()
         state = .ignoring  // nothing left in flight finds it idle
+    }
+
+    // MARK: Diagnostics
+
+    /// Something that has gone wrong and will not put itself right, in a sentence, or nil.
+    /// Each of these is a state the ribbon has been seen stuck in, where swipes did
+    /// nothing until SlideChick was relaunched.
+    func stuckReason() -> String? {
+        let now = CACurrentMediaTime()
+        let inState = now - stateSince, sinceTouch = now - lastTouchEvent
+        switch state {
+        case .idle, .overview:
+            break  // at rest (an open overview waits for you, however long)
+        case .armed, .dragging, .ignoring, .overviewOpening, .overviewClosing:
+            // Following the fingers. If the trackpad has said nothing for this long, the
+            // "fingers lifted" event was lost (or its animation never finished).
+            if inState > 8, sinceTouch > 8 {
+                return String(format: "stuck in \"%@\" for %.0f s, no trackpad events for %.0f s", "\(state)", inState, sinceTouch)
+            }
+        case .settling, .rearranging:
+            // These animate for half a second or so, then finish by themselves.
+            if inState > 8 {
+                let waiting = captureWaitingSince.map { String(format: ", waiting %.0f s for a capture", now - $0) } ?? ""
+                return String(format: "stuck in \"%@\" for %.0f s%@", "\(state)", inState, waiting)
+            }
+        }
+        // An empty ribbon is only wrong if a fresh look finds windows it should have.
+        // (Asking every app is not free, so only once the ribbon has been empty a while.)
+        if windows.isEmpty, isHome, state == .idle, now - startedAt > 15 {
+            let found = WindowScanner.discover(geom: geom).count
+            if found > 0 { return "the ribbon is empty but \(found) windows on this display could be on it" }
+        }
+        return nil
+    }
+
+    /// Everything a report needs to say about the ribbon right now, as Markdown.
+    func diagnostics() -> String {
+        let now = CACurrentMediaTime()
+        var lines: [String] = []
+        func row(_ name: String, _ value: String) { lines.append("| \(name) | \(value) |") }
+        lines.append("| | |")
+        lines.append("|---|---|")
+        row("State", String(format: "%@ for %.1f s", "\(state)", now - stateSince))
+        row("Last trackpad event", lastTouchEvent == 0 ? "none yet" : String(format: "%.1f s ago", now - lastTouchEvent))
+        row("Waiting on a capture", captureWaitingSince.map { String(format: "yes, for %.1f s", now - $0) } ?? "no")
+        row("Pictures up (overlay)", overlayVisible ? "yes" : "no")
+        row("Pending glide", pendingVelocity.map { String(format: "yes (%.0f pt/s)", $0) } ?? "no")
+        row("Sync deferred", needsSync ? "yes" : "no")
+        row("Space", "now \(Spaces.current.map(String.init) ?? "unknown"), home \(homeSpace.map(String.init) ?? "unknown")\(isHome ? "" : " (away: SlideChick idles here)")")
+        row("Display", "\(displayKey) at \(Int(geom.full.minX)),\(Int(geom.full.minY)), visible \(Int(geom.visible.width))x\(Int(geom.visible.height)), scale \(geom.scale)")
+        row("Offset", String(format: "%.0f of %.0f (strip %.0f pt)", offset, maxOffset, contentWidth))
+        row("Focus", "ring on \(ringedID.map(String.init) ?? "nothing"), last focused \(lastFocusedID.map(String.init) ?? "none")")
+
+        let onScreen = WindowScanner.onScreen(geom: geom)
+        let actual = Dictionary(onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let titles = WindowScanner.titles()
+        let xs = positions(at: offset)
+        lines.append("")
+        lines.append("**Ribbon (\(windows.count) windows, left to right)**")
+        lines.append("")
+        lines.append("| # | App | Window | Title | Should be at x | Is at | Size |")
+        lines.append("|---|---|---|---|---|---|---|")
+        for (i, w) in windows.enumerated() {
+            let app = NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? "pid \(w.pid)"
+            let x = (xs[w.id] ?? 0).rounded()
+            let should = isParked(w, x: x) ? "parked" : "\(Int(x))"
+            var at = "not on screen"
+            if let f = actual[w.id] {
+                at = "\(Int(f.minX)),\(Int(f.minY))"
+                if !isParked(w, x: x), abs(f.minX - x) > 2 { at += " ⚠︎" }
+            }
+            let title = (titles[w.id] ?? "").replacingOccurrences(of: "|", with: "/").prefix(40)
+            lines.append("| \(i + 1) | \(app) | \(w.id) | \(title) | \(should) | \(at) | \(Int(w.frame.width))x\(Int(w.frame.height)) |")
+        }
+        let managed = Set(windows.map(\.id))
+        let strays = onScreen.filter {
+            !managed.contains($0.id) && $0.frame.width >= 200 && $0.frame.height >= 150 && geom.full.intersects($0.frame)
+        }
+        if !strays.isEmpty {
+            lines.append("")
+            lines.append("**On this display but not on the ribbon**")
+            lines.append("")
+            for w in strays {
+                let app = NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? "pid \(w.pid)"
+                lines.append("- \(app) \(w.id) \"\(titles[w.id] ?? "")\" at \(Int(w.frame.minX)),\(Int(w.frame.minY)) \(Int(w.frame.width))x\(Int(w.frame.height))")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Window IDs last as long as the window does, so they identify it across relaunches of SlideChick.

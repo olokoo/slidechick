@@ -7,6 +7,8 @@ final class AppActions: ObservableObject {
     @Published var launchAtLogin = false
     @Published var desktopIconsHidden = false
     @Published var takenShortcuts = 0
+    @Published var checksForUpdates = true
+    var setChecksForUpdates: (Bool) -> Void = { _ in }
     var setGain: (Double) -> Void = { _ in }
     var setGap: (Double) -> Void = { _ in }
     var setShortcuts: (Settings.Shortcuts) -> Void = { _ in }
@@ -111,6 +113,9 @@ struct SettingsView: View {
     @ViewBuilder private var general: some View {
         Toggle(isOn: Binding(get: { actions.launchAtLogin }, set: { _ in actions.toggleLogin() })) {
             SettingLabel("Launch at login", "Start SlideChick when you log in.")
+        }
+        Toggle(isOn: Binding(get: { actions.checksForUpdates }, set: { actions.setChecksForUpdates($0) })) {
+            SettingLabel("Check for updates automatically", "Once a day. New versions install when you say so.")
         }
         rule
         VStack(alignment: .leading, spacing: 6) {

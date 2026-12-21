@@ -22,6 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var actionItems: [NSMenuItem] = []
     private var screenToken = 0
     private var desktopItem: NSMenuItem!
+    private var updateItem: NSMenuItem!
+    private var reportsItem: NSMenuItem!
+    private let updates = Updates()
+    private let freezeWatch = FreezeWatch()
+    private var stuckWatch: Timer?
+    /// When SlideChick last started the ribbon again by itself; shown in the menu.
+    private var lastSelfHeal: Date?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.registerDefaults()
@@ -52,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // there when asked for: open SlideChick.app --args --debug
         if CommandLine.arguments.contains("--debug") { installDebugHooks() }
         installMainMenu()
+        watchForTrouble()
 
         // Nothing can start until Accessibility is granted. The setup window shows what
         // is missing and takes you to it; it also notices the moment that changes.
@@ -156,6 +164,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Log.write("started: accessibility ok, screen recording \(screenOK ? "ok" : "MISSING")")
     }
 
+    // MARK: Trouble
+
+    /// Two watchdogs. One notices the ribbon stuck in a state it never leaves (the
+    /// "swipes stopped working" problem) and starts it again, so nothing needs a
+    /// relaunch; the other notices the whole app freezing. Both save a report.
+    private func watchForTrouble() {
+        freezeWatch.onRecovered = { [weak self] seconds, sample in
+            guard let self else { return }
+            Report.write(.frozen(seconds: seconds, sample: sample), controller: self.controller,
+                         permissionsMissing: self.permissionsModel.missing)
+            self.refreshMenu()
+        }
+        freezeWatch.start()
+        stuckWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkStuck() }
+        }
+    }
+
+    private func checkStuck() {
+        guard let controller, let reason = controller.stuckReason() else { return }
+        // If starting again does not help, do not keep at it: once a minute at most.
+        if let last = lastSelfHeal, Date().timeIntervalSince(last) < 60 { return }
+        Log.write("stuck: \(reason); starting the ribbon again")
+        Report.write(.selfHealed(reason), controller: controller, permissionsMissing: permissionsModel.missing)
+        lastSelfHeal = Date()
+        guard let screen = NSScreen.screens.first else { return }
+        startAgain(on: screen)
+    }
+
+    /// Swaps the ribbon's controller for a fresh one, keeping the windows it had.
+    private func startAgain(on screen: NSScreen) {
+        guard let old = controller else { return }
+        old.stop()
+        let fresh = Controller(screen: screen)
+        fresh.adopt(from: old)
+        controller = fresh.start() ? fresh : nil
+        if controller == nil { status = "Could not watch the trackpad" }
+        refreshMenu()
+    }
+
+    /// Saves a report of how things are right now, then quits and opens SlideChick again.
+    @objc private func restart() {
+        Log.write("restart: asked for from the menu")
+        Report.write(.restart, controller: controller, permissionsMissing: permissionsModel.missing)
+        let bundle = Bundle.main.bundleURL
+        guard bundle.pathExtension == "app" else {
+            Log.write("restart: not running from an app bundle, quitting only")
+            NSApp.terminate(nil)
+            return
+        }
+        // A helper outlives us: it waits for this process to be gone (so `open` does not
+        // just bring the old one forward), then opens the app again.
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", "while /bin/kill -0 \(getpid()) 2>/dev/null; do /bin/sleep 0.1; done; /usr/bin/open \"$0\"", bundle.path]
+        do {
+            try helper.run()
+        } catch {
+            Log.write("restart: could not start the helper, \(error.localizedDescription)")
+            return
+        }
+        NSApp.terminate(nil)  // puts every window back first, as quitting always does
+    }
+
+    @objc private func showReports() { Report.reveal() }
+
+    @objc private func checkForUpdates() { updates.checkNow() }
+
     /// Lets the Settings window change things.
     private func wireActions() {
         actions.setGain = { [weak self] gain in self?.controller?.gain = gain }
@@ -169,6 +245,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actions.toggleLogin = { [weak self] in self?.toggleLogin() }
         actions.toggleDesktopIcons = { [weak self] in self?.toggleDesktopIcons() }
         actions.rearrange = { [weak self] in self?.controller?.arrange() }
+        actions.setChecksForUpdates = { [weak self] on in
+            self?.updates.automaticallyChecks = on
+            self?.actions.checksForUpdates = on
+        }
     }
 
     /// The chick's head in profile, one colour, so macOS tints it for light and dark menu bars.
@@ -258,7 +338,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         let settings = item("Settings…", #selector(showSettings), in: menu)
         settings.keyEquivalent = ","
+        updateItem = item("Check for Updates…", #selector(checkForUpdates), in: menu)
         _ = item("Support SlideChick…", #selector(openSupport), in: menu)
+        menu.addItem(.separator())
+        // For when something has gone wrong: starts fresh and saves a report of what it saw.
+        let restart = item("Restart SlideChick", #selector(restart), in: menu)
+        restart.keyEquivalent = "r"
+        reportsItem = item("Show Problem Reports", #selector(showReports), in: menu)
         // Quitting puts every window back where it was before SlideChick started.
         let quit = item("Quit SlideChick", #selector(quit), in: menu)
         quit.keyEquivalent = "q"
@@ -284,6 +370,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actions.desktopIconsHidden = hidden
         actions.launchAtLogin = SMAppService.mainApp.status == .enabled
         actions.takenShortcuts = hotkeys.failed.count
+        actions.checksForUpdates = updates.automaticallyChecks
+        updateItem.isEnabled = updates.canCheck
+        let reports = Report.count
+        reportsItem.title = reports == 0 ? "Show Problem Reports" : "Show Problem Reports (\(reports))"
 
         // The top line: a problem if there is one, otherwise how many windows are on the ribbon.
         if let missing = permissionsModel.missing.first {
@@ -295,6 +385,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             headerTitle.stringValue = "SlideChick"
             let count = controller?.windowCount ?? 0
             headerDetail.stringValue = !status.isEmpty ? status : count == 1 ? "1 window ready to slide" : "\(count) windows ready to slide"
+            if status.isEmpty, let healed = lastSelfHeal, Date().timeIntervalSince(healed) < 3600 {
+                let time = DateFormatter.localizedString(from: healed, dateStyle: .none, timeStyle: .short)
+                headerDetail.stringValue += " · unstuck itself at \(time)"
+            }
             headerDetail.textColor = .secondaryLabelColor
             fixItem.isHidden = true
         }
@@ -353,11 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let now = ScreenGeom(screen: screen)
             guard now.full != old.geom.full || now.visible != old.geom.visible else { return }
             Log.write("display: now \(Int(now.full.width))x\(Int(now.full.height)) (was \(Int(old.geom.full.width))x\(Int(old.geom.full.height))), starting again on it")
-            old.stop()
-            let fresh = Controller(screen: screen)
-            fresh.adopt(from: old)
-            self.controller = fresh.start() ? fresh : nil
-            if self.controller == nil { self.status = "Could not watch the trackpad" }
+            self.startAgain(on: screen)
         }
     }
 

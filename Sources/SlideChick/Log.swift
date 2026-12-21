@@ -20,4 +20,22 @@ enum Log {
         let line = String(format: "%8.3f %@\n", Date().timeIntervalSince(start), message())
         queue.async { handle?.write(line.data(using: .utf8)!) }
     }
+
+    /// The last `limit` lines written since this launch (everything queued so far included).
+    static func recent(limit: Int) -> [String] {
+        queue.sync {}  // let pending writes land first
+        guard let file = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? file.close() }
+        let size = (try? file.seekToEnd()) ?? 0
+        let window: UInt64 = 1_000_000
+        try? file.seek(toOffset: size > window ? size - window : 0)
+        let text = String(decoding: file.readDataToEndOfFile(), as: UTF8.self)
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let launch = lines.lastIndex(where: { $0.hasPrefix("==== launch") }) { lines = Array(lines[launch...]) }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return Array(lines.suffix(limit))
+    }
+
+    /// Seconds since launch, on the same clock as the log's first column.
+    static var uptime: TimeInterval { Date().timeIntervalSince(start) }
 }
