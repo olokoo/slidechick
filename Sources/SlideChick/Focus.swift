@@ -50,6 +50,9 @@ final class FocusWatcher {
                                                Unmanaged.passUnretained(self).toOpaque())
         if result != .success && result != .notificationAlreadyRegistered {
             Log.write("resize watch: could not watch a window of \(pid) (error \(result.rawValue))")
+            // Not answering (busy, or still launching): the next two would only wait as long
+            // again. The window is watched later, when the ribbon next takes stock.
+            if result == .cannotComplete { return }
         }
         AXObserverAddNotification(observer, window, kAXWindowMovedNotification as CFString,
                                   Unmanaged.passUnretained(self).toOpaque())

@@ -32,6 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.registerDefaults()
+        // Every Accessibility call waits for the other app to answer, on whichever thread
+        // made it, and by default for up to 6 s. An app that is launching or busy (System
+        // Settings opening, everything relaying out after a display change) then froze
+        // SlideChick with it. Set on the system-wide element, this caps every call.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = AppDelegate.menuBarGlyph()
         wireActions()
