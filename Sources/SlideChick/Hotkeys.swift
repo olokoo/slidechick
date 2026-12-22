@@ -8,6 +8,8 @@ final class Hotkeys {
     enum Action: UInt32, CaseIterable {
         case focusLeft = 1, focusRight, moveLeft, moveRight, overview, narrower, wider
         case widthQuarter, widthThird, widthHalf, widthTwoThirds, widthThreeQuarters, widthFull
+        /// Writes a marker in the log, so a lag the user felt can be found afterwards.
+        case markLag
 
         /// The ones that give the focused window a particular width, narrowest first.
         static let widths: [Action] = [.widthQuarter, .widthThird, .widthHalf, .widthTwoThirds, .widthThreeQuarters, .widthFull]
@@ -27,6 +29,7 @@ final class Hotkeys {
             case .widthTwoThirds: return "Two Thirds"
             case .widthThreeQuarters: return "Three Quarters"
             case .widthFull: return "Full Width"
+            case .markLag: return "Note a Lag Just Now"
             }
         }
 
@@ -43,6 +46,7 @@ final class Hotkeys {
             case .widthTwoThirds: return kVK_ANSI_4
             case .widthThreeQuarters: return kVK_ANSI_5
             case .widthFull: return kVK_ANSI_6
+            case .markLag: return kVK_ANSI_L
             }
         }
 
@@ -62,6 +66,7 @@ final class Hotkeys {
             case .widthTwoThirds: return "4"
             case .widthThreeQuarters: return "5"
             case .widthFull: return "6"
+            case .markLag: return "l"
             }
         }
     }

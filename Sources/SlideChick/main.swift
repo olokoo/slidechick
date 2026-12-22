@@ -346,6 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateItem = item("Check for Updates…", #selector(checkForUpdates), in: menu)
         _ = item("Support SlideChick…", #selector(openSupport), in: menu)
         menu.addItem(.separator())
+        // When something feels slow: marks the moment in the log, to find it afterwards.
+        actionItems.append(item(Hotkeys.Action.markLag.title, #selector(runAction(_:)), in: menu, value: Hotkeys.Action.markLag.rawValue))
         // For when something has gone wrong: starts fresh and saves a report of what it saw.
         let restart = item("Restart SlideChick", #selector(restart), in: menu)
         restart.keyEquivalent = "r"

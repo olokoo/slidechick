@@ -952,14 +952,14 @@ final class Controller {
         captureWaitingSince = t0
         // Fresh pictures usually take 25-60 ms, but sometimes over a second (the window
         // server busy with the idle refresh, say), and the slide waited all that time.
-        // Past a short wait, start with the last pictures taken; fresh ones replace them
+        // Past 60 ms, start with the last pictures taken; fresh ones replace them
         // as soon as they come.
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(60))
             guard !answered, token == self.captureToken, let cached = self.capturer.cachedSnapshot(ids: ids) else { return }
             answered = true
             startedFromCache = true
-            Log.write("capture: still waiting after 150 ms, starting with the last pictures taken")
+            Log.write("capture: still waiting after 60 ms, starting with the last pictures taken")
             self.captureArrived(cached, token: token, partial: [])
         }
         Task { @MainActor in
@@ -1181,7 +1181,10 @@ final class Controller {
     /// (offset points per second), stepped once per display refresh. Every frame
     /// re-places each picture, because the strip stretches as it scrolls.
     private func glide(from: CGFloat, to target: CGFloat, velocity: CGFloat, completion: @escaping () -> Void) {
-        let omega: CGFloat = sqrt(300), duration: CFTimeInterval = 0.5
+        // Stiff enough to be visually done in about a third of a second; it ends as
+        // soon as it is within a point of the target (0.5 s at most), because until
+        // then the real windows are hidden and the new window cannot be used.
+        let omega: CGFloat = sqrt(700), duration: CFTimeInterval = 0.5
         let a = from - target, b = velocity + omega * a
         let start = CACurrentMediaTime()
         glideOffset = from
@@ -1193,11 +1196,14 @@ final class Controller {
             lastFrame = wall
             frames += 1
             let t = CGFloat(max(0, now - start))
-            let done = now - start >= duration
+            let decay = exp(-omega * t)
+            let left = (a + b * t) * decay, speed = (b - omega * (a + b * t)) * decay
+            let done = now - start >= duration || (frames > 1 && abs(left) < 1 && abs(speed) < 60)
             if done {
-                Log.write(String(format: "glide: %d frames, longest gap %.1f ms", frames, longest * 1000))
+                Log.write(String(format: "glide: %d frames in %.0f ms, longest gap %.1f ms",
+                                 frames, (wall - start) * 1000, longest * 1000))
             }
-            self.glideOffset = done ? target : target + (a + b * t) * exp(-omega * t)
+            self.glideOffset = done ? target : target + left
             self.overlay.setPositions(self.positions(at: self.glideOffset))
             if done {
                 self.ticker.stop()
@@ -1466,6 +1472,11 @@ final class Controller {
 
     /// A keyboard shortcut (or its menu item).
     func key(_ action: Hotkeys.Action) {
+        if action == .markLag {
+            noteLag()
+            return
+        }
+        Log.write("key: \(action.title), state \(state)")
         guard isHome else { return }
         if state == .overview {
             switch action {
@@ -1491,7 +1502,19 @@ final class Controller {
         case .wider: stepWidth(1)
         case .widthQuarter, .widthThird, .widthHalf, .widthTwoThirds, .widthThreeQuarters, .widthFull:
             if let index = Hotkeys.Action.widths.firstIndex(of: action) { setWidth([widthPresets[index]]) }
+        case .markLag:
+            break
         }
+    }
+
+    /// The user felt a lag: mark the spot in the log, with what was going on.
+    private func noteLag() {
+        let now = CACurrentMediaTime()
+        Log.write(String(format: "==== LAG NOTED: state %@ for %.1f s, last trackpad event %.1f s ago, waiting on a capture: %@, front app: %@",
+                         "\(state)", now - stateSince, lastTouchEvent > 0 ? now - lastTouchEvent : -1,
+                         captureWaitingSince.map { String(format: "%.0f ms", (now - $0) * 1000) } ?? "no",
+                         NSWorkspace.shared.frontmostApplication.map { "\($0.localizedName ?? "?") \($0.processIdentifier)" } ?? "none"))
+        NSSound(named: "Tink")?.play()
     }
 
     /// The window shortcuts act on: the focused one, or failing that the first in view.

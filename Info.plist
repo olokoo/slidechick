@@ -2,18 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.olokoo.slidechick</string>
-    <key>CFBundleName</key><string>SlideChick</string>
-    <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleExecutable</key><string>SlideChick</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.5</string>
-    <key>CFBundleVersion</key><string>6</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>LSUIElement</key><true/>
-    <!-- Sparkle: where updates are announced, and the key their downloads must be signed with. -->
-    <key>SUFeedURL</key><string>https://slidechick.com/appcast.xml</string>
-    <key>SUPublicEDKey</key><string>+LWPPQvIpCoBFApsedeYKsAvJUq75zwQRsUe5PETczM=</string>
-    <key>SUEnableAutomaticChecks</key><true/>
+	<key>CFBundleExecutable</key>
+	<string>SlideChick</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.olokoo.slidechick</string>
+	<key>CFBundleName</key>
+	<string>SlideChick</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.6</string>
+	<key>CFBundleVersion</key>
+	<string>7</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://slidechick.com/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>+LWPPQvIpCoBFApsedeYKsAvJUq75zwQRsUe5PETczM=</string>
 </dict>
 </plist>
